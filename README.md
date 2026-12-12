@@ -1,18 +1,21 @@
 # Aleph One Vita
 
-This is a native port of Aleph One for the PS Vita. Aleph One is the open source engine behind Bungie's *Marathon*, *Marathon 2: Durandal* and *Marathon Infinity*, and it also runs a huge library of fan made scenarios like *Eternal*, *Rubicon X* or *Marathon Phoenix*.
+A native PS Vita port of Aleph One, the open source engine for Bungie's *Marathon*, *Marathon 2: Durandal* and *Marathon Infinity*. It also runs fan-made scenarios such as *Eternal*, *Rubicon X* and *Marathon Phoenix*.
+
+## Requirements
+
+- A PS Vita or PS TV with HENkaku or Enso
+- [VitaShell](https://github.com/TheOfficialFloW/VitaShell/releases)
 
 ## Installation
 
-You need a PS Vita or PS TV with HENkaku or Enso and [VitaShell](https://github.com/TheOfficialFloW/VitaShell/releases).
-
 1. Install `alephone.vpk` with VitaShell.
-2. Download the games you want from the [Aleph One scenarios page](https://alephone.lhowon.org/scenarios.html). All three Marathon games are free.
-3. Unzip them on your PC and copy every game into its own folder inside `ux0:data/AlephOne/`.
-4. Copy the contents of `AlephOne.zip` into `ux0:data/`.
-5. Start Aleph One from the LiveArea and choose a game.
+2. Copy the contents of `AlephOne.zip` into `ux0:data/`.
+3. Download the games you want from the [Aleph One scenarios page](https://alephone.lhowon.org/scenarios.html). All three Marathon games are free.
+4. Unzip them on your PC and copy each game into its own folder inside `ux0:data/AlephOne/`.
+5. Start Aleph One from the LiveArea and pick a game.
 
-When you're done, the folder should look like this:
+The finished layout looks like this:
 
     ux0:data/AlephOne/Lua/
     ux0:data/AlephOne/Plugins/
@@ -20,48 +23,47 @@ When you're done, the folder should look like this:
     ux0:data/AlephOne/Marathon 2/
     ux0:data/AlephOne/Marathon Infinity/
 
-Each game folder has to contain the game files directly, like Map, Shapes and Sounds. If you find another folder with the same name inside it, move its contents one level up.
+The game files (Map, Shapes, Sounds and so on) have to sit directly in each game folder. If unzipping created a second folder with the same name inside it, move its contents up one level.
 
-Fan scenarios work the same way. Give each one its own folder next to the others.
+Fan scenarios are installed the same way: one folder per scenario, next to the others.
 
 ## Cheats
 
-The port ships with a built-in cheat console, available in every scenario.
-It requires the `Lua/Cheats.lua` file from the data package
-(`AlephOne.zip`) to be installed under `ux0:/data/AlephOne/`.
+The port has a cheat console that works in every scenario. It needs `Lua/Cheats.lua` from `AlephOne.zip`, so make sure step 2 of the installation is done.
 
-Press **Triangle** in-game, type a command and confirm with Enter:
+Press Triangle in-game, type a command and confirm with Enter.
 
 | Command | Effect |
 | --- | --- |
-| `nrg()` | Recharge energy (1x -> 2x -> 3x shields) |
+| `nrg()` | Recharge shields (1x, then 2x, then 3x) |
 | `otwo()` | Refill oxygen |
-| `nuke()` | Invincibility power-up (temporary) |
+| `nuke()` | Temporary invincibility |
 | `kyt()` | Toggle permanent invincibility |
-| `bye()` | Invisibility power-up |
+| `bye()` | Invisibility |
 | `see()` | Infravision |
 | `wow()` | Extravision |
-| `mag()` | Pistol + ammo |
-| `melt()` | Fusion pistol + ammo |
-| `rif()` | Assault rifle + ammo and grenades |
-| `pow()` | Rocket launcher + ammo |
-| `toast()` | Flamethrower + fuel |
-| `puff()` | Shotgun + ammo |
-| `zip()` | SMG + ammo |
+| `mag()` | Pistol and ammo |
+| `melt()` | Fusion pistol and ammo |
+| `rif()` | Assault rifle, ammo and grenades |
+| `pow()` | Rocket launcher and ammo |
+| `toast()` | Flamethrower and fuel |
+| `puff()` | Shotgun and ammo |
+| `zip()` | SMG and ammo |
 | `pzbxay()` | Alien weapon |
-| `ammo()` | +10 ammo for all weapons |
+| `ammo()` | 10 extra ammo for every weapon |
 | `shit()` | All weapons, all ammo, full shields |
 | `qwe()` | Jump |
-| `yourmom()` | Save the game anywhere |
-| `sesame()` | Activate whatever you are pointing at |
-| `wtf()` | Show the level completion state |
+| `yourmom()` | Save anywhere |
+| `sesame()` | Activate whatever you are aiming at |
+| `wtf()` | Show level completion state |
 
-If the console gets stuck after closing the keyboard without input, press
-**Triangle** and confirm an empty line with Enter to reset it.
+If the console stops responding after you close the keyboard without typing anything, press Triangle and confirm an empty line with Enter.
 
 ## License
 
-Aleph One and this port are released under the [GNU General Public License v3](https://www.gnu.org/licenses/gpl-3.0.html). The game data is not included and belongs to its respective owners.
+Aleph One and this port are released under the [GNU General Public License v3](https://www.gnu.org/licenses/gpl-3.0.html). Game data is not included and belongs to its owners.
+
+---
 
 # Original README
 
