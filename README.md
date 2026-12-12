@@ -57,8 +57,6 @@ Press Triangle in-game, type a command and confirm with Enter.
 | `sesame()` | Activate whatever you are aiming at |
 | `wtf()` | Show level completion state |
 
-If the console stops responding after you close the keyboard without typing anything, press Triangle and confirm an empty line with Enter.
-
 ## License
 
 Aleph One and this port are released under the [GNU General Public License v3](https://www.gnu.org/licenses/gpl-3.0.html). Game data is not included and belongs to its owners.
