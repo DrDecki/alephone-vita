@@ -6,6 +6,7 @@ A native PS Vita port of Aleph One, the open source engine for Bungie's *Maratho
 
 - A PS Vita or PS TV with HENkaku or Enso
 - [VitaShell](https://github.com/TheOfficialFloW/VitaShell/releases)
+- `libshacccg.suprx`, which you can install with [ShaRKBR33D](https://github.com/Rinnegatamante/ShaRKBR33D)
 
 ## Installation
 
