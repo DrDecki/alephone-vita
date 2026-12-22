@@ -641,6 +641,9 @@ static void DisplayInputLine(SDL_Surface *s)
   auto text_margins = alephone::Screen::instance()->lua_text_margins;
   short X0 = text_margins.left;
   short Y0 = s->h - text_margins.bottom;
+#ifdef __vita__
+  if (SDL_IsScreenKeyboardShown(main_screen)) Y0 = s->h * 2 / 5;
+#endif
 
   short Offset = Font.LineSpacing / 3;
   short X = X0 + Offset;

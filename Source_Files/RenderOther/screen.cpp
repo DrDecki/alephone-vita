@@ -19,6 +19,45 @@
 
 */
 
+#ifdef __vita__
+#include <stdio.h>
+#include <psp2/kernel/processmgr.h>
+enum { VPROF_WORLD, VPROF_3D, VPROF_HUD, VPROF_SWAP, VPROF_VIS, VPROF_SORT, VPROF_PLACE, VPROF_BEGIN, VPROF_TREE, VPROF_WEAPON, VPROF_END, VPROF_COUNT };
+static SceUInt64 vprof_acc[VPROF_COUNT];
+extern "C" void hg_stats(unsigned *in_use_kb, unsigned *peak_kb);
+void vita_prof_add(int slot, unsigned long long us) { if (slot >= 0 && slot < VPROF_COUNT) vprof_acc[slot] += us; }
+extern int vita_gl_cfg(const char *key, int def);
+static void vita_prof_frame()
+{
+	static int on = vita_gl_cfg("perf", 0);
+	if (!on) return;
+	static SceUInt64 last = 0, frames = 0, total = 0;
+	SceUInt64 now = sceKernelGetProcessTimeWide();
+	if (last) total += now - last;
+	last = now;
+	if (++frames >= 60 || total >= 1000000) {
+		FILE *f = fopen("ux0:/data/AlephOne/frame_log.txt", "a");
+		if (f && frames) {
+			double fr = (double)frames;
+			double t = total / fr / 1000.0;
+			double w = vprof_acc[VPROF_WORLD] / fr / 1000.0, r = vprof_acc[VPROF_3D] / fr / 1000.0;
+			double h = vprof_acc[VPROF_HUD] / fr / 1000.0, s = vprof_acc[VPROF_SWAP] / fr / 1000.0;
+			fprintf(f, "%5.1f FPS  frame %5.1f ms  world %4.1f  3d %4.1f  hud %4.1f  swap %4.1f  rest %4.1f\n",
+				t > 0 ? 1000.0 / t : 0.0, t, w, r, h, s, t - w - r - h - s);
+			{ unsigned u, p; hg_stats(&u, &p); fprintf(f, "      heap: %u KB in use, peak %u KB\n", u, p); }
+			fprintf(f, "      3d:  vis %4.1f  sort %4.1f  place %4.1f  begin %4.1f  tree %4.1f  weapon %4.1f  end %4.1f\n",
+				vprof_acc[VPROF_VIS] / fr / 1000.0, vprof_acc[VPROF_SORT] / fr / 1000.0, vprof_acc[VPROF_PLACE] / fr / 1000.0,
+				vprof_acc[VPROF_BEGIN] / fr / 1000.0, vprof_acc[VPROF_TREE] / fr / 1000.0, vprof_acc[VPROF_WEAPON] / fr / 1000.0,
+				vprof_acc[VPROF_END] / fr / 1000.0);
+		}
+		if (f) fclose(f);
+		for (int i = 0; i < VPROF_COUNT; i++) vprof_acc[i] = 0;
+		frames = 0; total = 0;
+	}
+}
+#define VPROF_NOW() sceKernelGetProcessTimeWide()
+#endif
+
 
 /*
  *  screen_sdl.cpp - Screen management, SDL implementation
@@ -996,10 +1035,20 @@ static void change_screen_mode(int width, int height, int depth, bool nogl, bool
 		if (!context_created) {
 			SDL_GL_CreateContext(main_screen);
 			context_created = true;
+#ifdef __vita__
+			glUseProgram(0);
+			for (int _u = 0; _u < 8; _u++) glDisableVertexAttribArray(_u);
+			glBindBuffer(GL_ARRAY_BUFFER, 0);
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+			for (int _u = 3; _u >= 0; _u--) { glActiveTexture(GL_TEXTURE0 + _u); glBindTexture(GL_TEXTURE_2D, 0); }
+#endif
 		}
 #if defined (__WIN32__) && (HAVE_OPENGL)
 		glewInit();
 #endif
+#ifdef __vita__
+		passed_shader = true;
+#else
 		if (!OGL_CheckExtension("GL_ARB_vertex_shader") || !OGL_CheckExtension("GL_ARB_fragment_shader") || !OGL_CheckExtension("GL_ARB_shader_objects") || !OGL_CheckExtension("GL_ARB_shading_language_100"))
 		{
 			logWarning("OpenGL (Shader) renderer is not available");
@@ -1016,6 +1065,7 @@ static void change_screen_mode(int width, int height, int depth, bool nogl, bool
 		{
 			passed_shader = true;
 		}
+#endif
 	}
 //#endif
 
@@ -1090,6 +1140,13 @@ static void change_screen_mode(int width, int height, int depth, bool nogl, bool
 	if (!context_created && !nogl && screen_mode.acceleration != _no_acceleration) {
 		SDL_GL_CreateContext(main_screen);
 		context_created = true;
+#ifdef __vita__
+		glUseProgram(0);
+		for (int _u = 0; _u < 8; _u++) glDisableVertexAttribArray(_u);
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+		for (int _u = 3; _u >= 0; _u--) { glActiveTexture(GL_TEXTURE0 + _u); glBindTexture(GL_TEXTURE_2D, 0); }
+#endif
 	}
 #endif
 	} // end if need_window
@@ -1326,6 +1383,7 @@ static short vita_hud_ticks = 0;
 static bool vita_hud_running = false;
 static bool vita_hud_drawn = false;
 static bool vita_hud_early_clear = false;
+static bool vita_hud_reuse = false;
 #define VITA_HUD_DRAWN vita_hud_drawn
 #define VITA_PARALLEL_HUD 0
 
@@ -1571,7 +1629,11 @@ void render_screen(short ticks_elapsed)
 #ifdef __vita__
 	vita_hud_drawn = false;
 	vita_hud_early_clear = false;
-	if (screen_mode.acceleration == _no_acceleration && Screen::instance()->hud() && Screen::instance()->lua_hud()
+	vita_hud_reuse = (ticks_elapsed == 0 && vita_top_clean && main_surface
+		&& screen_mode.acceleration == _no_acceleration && Screen::instance()->hud() && Screen::instance()->lua_hud()
+		&& !world_view->overhead_map_active && !world_view->terminal_mode_active);
+	if (vita_hud_reuse) vita_hud_drawn = true;
+	if (!vita_hud_reuse && screen_mode.acceleration == _no_acceleration && Screen::instance()->hud() && Screen::instance()->lua_hud()
 		&& !world_view->overhead_map_active && !world_view->terminal_mode_active && main_surface && vita_top_clean) {
 		SDL_Rect _wr = Screen::instance()->window_rect();
 		SDL_Rect _vr = Screen::instance()->view_rect();
@@ -1590,6 +1652,7 @@ void render_screen(short ticks_elapsed)
 	Uint64 _pf3a = SDL_GetPerformanceCounter();
 	render_view(world_view, software_render_dest.get());
 	g_pf_3d += (double)(SDL_GetPerformanceCounter()-_pf3a)/SDL_GetPerformanceFrequency()*1000.0;
+	vita_prof_add(VPROF_3D, (SDL_GetPerformanceCounter()-_pf3a) * 1000000ULL / SDL_GetPerformanceFrequency());
 	vita_hud_join();
 #else
 	render_view(world_view, software_render_dest.get());
@@ -1660,8 +1723,13 @@ void render_screen(short ticks_elapsed)
 	if (screen_mode.acceleration != _no_acceleration) {
 #ifdef HAVE_OPENGL
 		if (Screen::instance()->hud()) {
-			if (Screen::instance()->lua_hud())
-				Lua_DrawHUD(ticks_elapsed);
+			if (Screen::instance()->lua_hud()) {
+				SceUInt64 _h0 = VPROF_NOW();
+				extern int vita_gl_cfg(const char *key, int def);
+				static int _nohud = vita_gl_cfg("nohud", 0);
+				if (!_nohud) Lua_DrawHUD(ticks_elapsed);
+				vita_prof_add(VPROF_HUD, VPROF_NOW() - _h0);
+			}
 			else {
 				Rect dr = MakeRect(HUD_DestRect);
 				OGL_DrawHUD(dr, ticks_elapsed);
@@ -1767,7 +1835,10 @@ void render_screen(short ticks_elapsed)
 			darken_world_window();
 		}
 
+		SceUInt64 _s0 = VPROF_NOW();
 		OGL_SwapBuffers();
+		vita_prof_add(VPROF_SWAP, VPROF_NOW() - _s0);
+		vita_prof_frame();
 	}
 #endif
 	
@@ -2013,7 +2084,7 @@ static void update_screen(SDL_Rect &source, SDL_Rect &destination, bool hi_rez, 
 				vita_hud_dirty_valid = false;
 				g_diag_full++;
 			} else if (_hud.w > 0 && _hud.h > 0) {
-				if (!vita_hud_early_clear) SDL_FillRect(main_surface, &_hud, 0);
+				if (!vita_hud_early_clear && !vita_hud_reuse) SDL_FillRect(main_surface, &_hud, 0);
 				vita_hud_dirty = _hud; vita_hud_dirty_valid = true;
 				g_diag_hud++;
 			} else {
@@ -2679,7 +2750,8 @@ void MainScreenUpdateRects(size_t count, const SDL_Rect *rects)
 			}
 		}
 	}
-	if (_gpu && vita_hud_dirty_valid) {
+	if (_gpu && vita_hud_reuse) {
+	} else if (_gpu && vita_hud_dirty_valid) {
 		Uint8 *_hp = (Uint8*)main_surface->pixels
 			+ vita_hud_dirty.y * main_surface->pitch
 			+ vita_hud_dirty.x * main_surface->format->BytesPerPixel;
@@ -2762,6 +2834,7 @@ void MainScreenUpdateRects(size_t count, const SDL_Rect *rects)
 	}
 #endif
 	vita_finish_world_upload();
+	vita_hud_reuse = false;
 	vita_gpu_upscale_active = false;
 #else
 	SDL_UpdateTexture(main_texture, NULL, main_surface->pixels, main_surface->pitch);

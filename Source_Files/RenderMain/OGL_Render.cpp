@@ -345,7 +345,9 @@ const double FullCircleReciprocal = 1/double(FULL_CIRCLE);
 
 
 // Number of static-effect rendering passes
+#ifndef __vita__
 #define USE_STIPPLE_STATIC_EFFECT
+#endif
 #ifdef USE_STIPPLE_STATIC_EFFECT
 // For stippling
 const int StaticEffectPasses = 4;
@@ -514,8 +516,27 @@ bool OGL_ClearScreen()
 void OGL_Rasterizer_Init();
 
 // Start an OpenGL run (creates a rendering context)
+#ifdef __vita__
+#include <psp2/kernel/processmgr.h>
+extern int vita_gl_cfg(const char *key, int def);
+static void vita_mark(const char *what)
+{
+	static int on = vita_gl_cfg("perf", 0);
+	if (!on) return;
+	static SceUInt64 last = 0;
+	SceUInt64 now = sceKernelGetProcessTimeWide();
+	FILE *f = fopen("ux0:/data/AlephOne/startrun_log.txt", "a");
+	if (f) { fprintf(f, "%-28s %6u ms\n", what, last ? (unsigned)((now - last) / 1000) : 0u); fclose(f); }
+	last = now;
+}
+#define VITA_MARK(x) vita_mark(x)
+#else
+#define VITA_MARK(x)
+#endif
+
 bool OGL_StartRun()
 {
+	VITA_MARK("start");
 	logContext("starting up OpenGL rendering");
 
 	if (!OGL_IsPresent()) return false;
@@ -613,13 +634,16 @@ bool OGL_StartRun()
 	OGL_Rasterizer_Init();
 	
 	OGL_ResetForceSpriteDepth();
+	VITA_MARK("before replacements");
 	load_replacement_collections();	
+	VITA_MARK("replacement collections");
 
 	// Initialize the texture accounting
 	OGL_StartTextures();
 
 	// Reset the font info for OpenGL rendering
 	FontSpecifier::OGL_ResetFonts(true);
+	VITA_MARK("textures and fonts");
 	
 	// Since an OpenGL context has just been created, don't try to clear any OpenGL textures
 	OGL_ResetModelSkins(false);
@@ -627,10 +651,36 @@ bool OGL_StartRun()
 	// Setup for 3D-model rendering
 	ModelRenderObject.Clear();
 	SetupShaders();
+	VITA_MARK("shaders");
 	OGL_ProgressCallback(1);
 
 	// Avoid lazy initial texture loading
 	PreloadTextures();
+	VITA_MARK("preload textures");
+#ifdef __vita__
+	{
+		Shader::loadAll();
+		OGL_ConfigureData& cfg = Get_OGL_ConfigureData();
+		bool bloom = TEST_FLAG(cfg.Flags, OGL_Flag_Blur);
+		bool bump = TEST_FLAG(cfg.Flags, OGL_Flag_BumpMap);
+		const Shader::ShaderType always[] = {
+			Shader::S_Wall, Shader::S_Sprite, Shader::S_Landscape, Shader::S_LandscapeSphere,
+			Shader::S_Invincible, Shader::S_Invisible
+		};
+		const Shader::ShaderType with_bloom[] = {
+			Shader::S_Blur, Shader::S_Bloom, Shader::S_Gamma, Shader::S_WallBloom, Shader::S_SpriteBloom,
+			Shader::S_LandscapeBloom, Shader::S_LandscapeSphereBloom, Shader::S_InvincibleBloom, Shader::S_InvisibleBloom
+		};
+		for (Shader::ShaderType t : always) Shader::get(t)->enable();
+		if (bloom) for (Shader::ShaderType t : with_bloom) Shader::get(t)->enable();
+		if (bump) {
+			Shader::get(Shader::S_Bump)->enable();
+			if (bloom) Shader::get(Shader::S_BumpBloom)->enable();
+		}
+		Shader::disable();
+	}
+	VITA_MARK("precompile shaders");
+#endif
 	OGL_ProgressCallback(1);
 	OGL_StopProgress();
 
@@ -1199,8 +1249,8 @@ void FindShadingColor(GLdouble Depth, _fixed Shading, GLfloat *Color)
 // Storage of intermediate results for mass render with glDrawArrays
 struct ExtendedVertexData
 {
-	GLdouble Vertex[4];
-	GLdouble TexCoord[2];
+	GLfloat Vertex[4];
+	GLfloat TexCoord[2];
 	GLfloat Color[3];
 	GLfloat GlowColor[3];
 };
@@ -1617,8 +1667,8 @@ static bool RenderAsRealWall(polygon_definition& RenderPolygon, bool IsVertical)
 	SetProjectionType(Projection_OpenGL_Eye);
 	
 	// Location of data:
-	glVertexPointer(4,GL_DOUBLE,sizeof(ExtendedVertexData),ExtendedVertexList[0].Vertex);
-	glTexCoordPointer(2,GL_DOUBLE,sizeof(ExtendedVertexData),ExtendedVertexList[0].TexCoord);
+	glVertexPointer(4,GL_FLOAT,sizeof(ExtendedVertexData),ExtendedVertexList[0].Vertex);
+	glTexCoordPointer(2,GL_FLOAT,sizeof(ExtendedVertexData),ExtendedVertexList[0].TexCoord);
 	
 	// Painting a texture...
 	glEnable(GL_TEXTURE_2D);
@@ -1633,13 +1683,13 @@ static bool RenderAsRealWall(polygon_definition& RenderPolygon, bool IsVertical)
 
 		if (UseFlatStatic)
 		{
-			glDrawArrays(GL_POLYGON,0,NumVertices);
+			glDrawArrays(GL_TRIANGLE_FAN,0,NumVertices);
 		} else {
 			// Do multitextured stippling to create the static effect
 			for (int k=0; k<StaticEffectPasses; k++)
 			{
 				StaticModeIndivSetup(k);
-				glDrawArrays(GL_POLYGON,0,NumVertices);
+				glDrawArrays(GL_TRIANGLE_FAN,0,NumVertices);
 			}
 		}
 		TeardownStaticMode();
@@ -1775,7 +1825,7 @@ static bool RenderAsRealWall(polygon_definition& RenderPolygon, bool IsVertical)
 	else
 		// Go!
 		// Don't care about triangulation here, because the polygon never got split
-		glDrawArrays(GL_POLYGON,0,NumVertices);
+		glDrawArrays(GL_TRIANGLE_FAN,0,NumVertices);
 	
 	// Do textured rendering
 	if (TMgr.IsGlowMapped())
@@ -1803,7 +1853,7 @@ static bool RenderAsRealWall(polygon_definition& RenderPolygon, bool IsVertical)
 		else
 		{
 			SglColor3f(GlowColor,GlowColor,GlowColor);
-			glDrawArrays(GL_POLYGON,0,NumVertices);
+			glDrawArrays(GL_TRIANGLE_FAN,0,NumVertices);
 		}
 	}
 	}
@@ -1863,7 +1913,7 @@ static bool RenderAsLandscape(polygon_definition& RenderPolygon)
 		glVertexPointer(3,GL_SHORT,sizeof(AltExtendedVertexData),AltEVList[0].Vertex);
 		
 		// Go!
-		glDrawArrays(GL_POLYGON,0,NumVertices);
+		glDrawArrays(GL_TRIANGLE_FAN,0,NumVertices);
 		
 		// Restore
 		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
@@ -1975,8 +2025,8 @@ static bool RenderAsLandscape(polygon_definition& RenderPolygon)
 	SetProjectionType(Projection_Screen);
 	
 	// Location of data:
-	glVertexPointer(3,GL_DOUBLE,sizeof(ExtendedVertexData),ExtendedVertexList[0].Vertex);
-	glTexCoordPointer(2,GL_DOUBLE,sizeof(ExtendedVertexData),ExtendedVertexList[0].TexCoord);
+	glVertexPointer(3,GL_FLOAT,sizeof(ExtendedVertexData),ExtendedVertexList[0].Vertex);
+	glTexCoordPointer(2,GL_FLOAT,sizeof(ExtendedVertexData),ExtendedVertexList[0].TexCoord);
 	
 	// Painting a texture...
 	glEnable(GL_TEXTURE_2D);
@@ -1984,7 +2034,7 @@ static bool RenderAsLandscape(polygon_definition& RenderPolygon)
 	TMgr.RenderNormal();
 	
 	// Go!
-	glDrawArrays(GL_POLYGON,0,NumVertices);
+	glDrawArrays(GL_TRIANGLE_FAN,0,NumVertices);
 	
 	// Cribbed from RenderAsRealWall()
 	// Do textured rendering
@@ -2002,7 +2052,7 @@ static bool RenderAsLandscape(polygon_definition& RenderPolygon)
 		
 		TMgr.RenderGlowing();
 		SetBlend(TMgr.GlowBlend());
-		glDrawArrays(GL_POLYGON,0,NumVertices);
+		glDrawArrays(GL_TRIANGLE_FAN,0,NumVertices);
 	}
 	
 	// Revert to default blend
@@ -2183,8 +2233,8 @@ bool OGL_RenderSprite(rectangle_definition& RenderRectangle)
 	glColor4fv(Color);
 	
 	// Location of data:
-	glVertexPointer(3,GL_DOUBLE,sizeof(ExtendedVertexData),ExtendedVertexList[0].Vertex);
-	glTexCoordPointer(2,GL_DOUBLE,sizeof(ExtendedVertexData),ExtendedVertexList[0].TexCoord);
+	glVertexPointer(3,GL_FLOAT,sizeof(ExtendedVertexData),ExtendedVertexList[0].Vertex);
+	glTexCoordPointer(2,GL_FLOAT,sizeof(ExtendedVertexData),ExtendedVertexList[0].TexCoord);
 	glEnable(GL_TEXTURE_2D);
 		
 	// Go!
@@ -2196,13 +2246,13 @@ bool OGL_RenderSprite(rectangle_definition& RenderRectangle)
 		if (UseFlatStatic)
 		{
 			glDisable(GL_DEPTH_TEST);
-			glDrawArrays(GL_POLYGON,0,4);
+			glDrawArrays(GL_TRIANGLE_FAN,0,4);
 		} else {
 			// Do multitextured stippling to create the static effect
 			for (int k=0; k<StaticEffectPasses; k++)
 			{
 				StaticModeIndivSetup(k);
-				glDrawArrays(GL_POLYGON,0,4);
+				glDrawArrays(GL_TRIANGLE_FAN,0,4);
 			}
 		}
 		TeardownStaticMode();
@@ -2213,7 +2263,7 @@ bool OGL_RenderSprite(rectangle_definition& RenderRectangle)
 		SetBlend(TMgr.NormalBlend());
 
 		// Do textured rendering
-		glDrawArrays(GL_POLYGON,0,4);
+		glDrawArrays(GL_TRIANGLE_FAN,0,4);
 		
 		if (TMgr.IsGlowMapped())
 		{
@@ -2228,7 +2278,7 @@ bool OGL_RenderSprite(rectangle_definition& RenderRectangle)
 			
 			TMgr.RenderGlowing();
 			SetBlend(TMgr.GlowBlend());
-			glDrawArrays(GL_POLYGON,0,4);
+			glDrawArrays(GL_TRIANGLE_FAN,0,4);
 		}
 	}
 	
@@ -2757,7 +2807,7 @@ void StaticModeIndivSetup(int SeqNo)
 		glStencilMask(0);
 		glEnable(GL_BLEND);
 		glDisable(GL_ALPHA_TEST);
-		if(Using_sRGB) glDisable(GL_FRAMEBUFFER_sRGB);
+		if(Using_sRGB) glDisable(GL_FRAMEBUFFER_SRGB);
 		glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
 		glColor4f(1,1,1,Using_sRGB ? StencilTxtrOpacity*StencilTxtrOpacity : StencilTxtrOpacity);	// Static is fully bright and partially transparent
 		break;
@@ -2809,7 +2859,7 @@ void StaticModeShader(void *Data)
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
 	}
-	if(*Which == 3 && Using_sRGB) glEnable(GL_FRAMEBUFFER_sRGB);
+	if(*Which == 3 && Using_sRGB) glEnable(GL_FRAMEBUFFER_SRGB);
 #endif
 }
 
@@ -3031,11 +3081,16 @@ bool OGL_RenderText(short BaseX, short BaseY, const char *Text, unsigned char r,
 	
 	// Create display list for the current text string;
 	// use the "standard" text-font display list (display lists can be nested)
+#ifdef __vita__
+	auto CallText = [&]() { GetOnScreenFont().OGL_Render(Text); };
+#else
 	GLuint TextDisplayList;
 	TextDisplayList = glGenLists(1);
 	glNewList(TextDisplayList,GL_COMPILE);
 	GetOnScreenFont().OGL_Render(Text);
 	glEndList();
+	auto CallText = [&]() { glCallList(TextDisplayList); };
+#endif
 	
 	// Place the text in the foreground of the display
 	SetProjectionType(Projection_Screen);
@@ -3052,46 +3107,48 @@ bool OGL_RenderText(short BaseX, short BaseY, const char *Text, unsigned char r,
 	/*
 	glLoadIdentity();
 	glTranslatef(BaseX-1,BaseY-1,Depth);
-	glCallList(TextDisplayList);
+	CallText();
 	
 	glLoadIdentity();
 	glTranslatef(BaseX,BaseY-1,Depth);
-	glCallList(TextDisplayList);
+	CallText();
 	
 	glLoadIdentity();
 	glTranslatef(BaseX+1,BaseY-1,Depth);
-	glCallList(TextDisplayList);
+	CallText();
 	
 	glLoadIdentity();
 	glTranslatef(BaseX-1,BaseY,Depth);
-	glCallList(TextDisplayList);
+	CallText();
 	
 	glLoadIdentity();
 	glTranslatef(BaseX+1,BaseY,Depth);
-	glCallList(TextDisplayList);
+	CallText();
 	
 	glLoadIdentity();
 	glTranslatef(BaseX-1,BaseY+1,Depth);
-	glCallList(TextDisplayList);
+	CallText();
 	
 	glLoadIdentity();
 	glTranslatef(BaseX,BaseY+1,Depth);
-	glCallList(TextDisplayList);
+	CallText();
 	*/
 	
 	glLoadIdentity();
 	glTranslatef(BaseX+1.0F,BaseY+1.0F,Depth);
-	glCallList(TextDisplayList);
+	CallText();
 	
 	// Foreground
 	SglColor3f(r/255.0f,g/255.0f,b/255.0f);
 
 	glLoadIdentity();
 	glTranslatef(BaseX,BaseY,Depth);
-	glCallList(TextDisplayList);
+	CallText();
 		
 	// Clean up
+#ifndef __vita__
 	glDeleteLists(TextDisplayList,1);
+#endif
 	glPopMatrix();
 	
 	return true;
@@ -3104,7 +3161,7 @@ void OGL_RenderRect(float x, float y, float w, float h)
 	
 	GLfloat vertices[8] = { x, y, x + w, y, x + w, y + h, x, y + h };
 	glVertexPointer(2, GL_FLOAT, 0, vertices);
-	glDrawArrays(GL_POLYGON, 0, 4);
+	glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
 
 	glEnable(GL_TEXTURE_2D);
 	glEnableClientState(GL_TEXTURE_COORD_ARRAY);
@@ -3121,7 +3178,7 @@ void OGL_RenderTexturedRect(float x, float y, float w, float h, float tleft, flo
 	GLfloat texcoords[8] = { tleft, ttop, tright, ttop, tright, tbottom, tleft, tbottom };
     glVertexPointer(2, GL_FLOAT, 0, vertices);
 	glTexCoordPointer(2, GL_FLOAT, 0, texcoords);
-	glDrawArrays(GL_POLYGON, 0, 4);
+	glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
 }
 
 void OGL_RenderTexturedRect(const SDL_Rect& rect, float tleft, float ttop, float tright, float tbottom)

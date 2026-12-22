@@ -3490,7 +3490,7 @@ void initialize_preferences(
 
 #ifdef __vita__
 #ifndef VITA_DEFAULTS_VERSION
-#define VITA_DEFAULTS_VERSION 2
+#define VITA_DEFAULTS_VERSION 3
 #endif
 static int vita_prefs_loaded_version = VITA_DEFAULTS_VERSION;
 #endif
@@ -3670,7 +3670,7 @@ InfoTree graphics_preferences_tree()
 	root.put_attr("fps_target", graphics_preferences->fps_target);
 #ifdef __vita__
 #ifndef VITA_DEFAULTS_VERSION
-#define VITA_DEFAULTS_VERSION 2
+#define VITA_DEFAULTS_VERSION 3
 #endif
 	root.put_attr("vita_defaults", (int16)VITA_DEFAULTS_VERSION);
 #endif
@@ -4170,12 +4170,20 @@ static void default_graphics_preferences(graphics_preferences_data *preferences)
 	preferences->screen_mode.hud_scale_level = 2;
 	preferences->screen_mode.term_scale_level = 2;
 	preferences->screen_mode.translucent_map = false;
+#if defined(__vita__) && defined(HAVE_OPENGL)
+	preferences->screen_mode.acceleration = _opengl_acceleration;
+#else
 	preferences->screen_mode.acceleration = _no_acceleration;
+#endif
 	preferences->screen_mode.high_resolution = true;
 	preferences->screen_mode.fullscreen = true;
 	preferences->screen_mode.fix_h_not_v = true;
 	preferences->screen_mode.bobbing_type = BobbingType::camera_and_weapon;
+#if defined(__vita__) && defined(HAVE_OPENGL)
+	preferences->screen_mode.bit_depth = 32;
+#else
 	preferences->screen_mode.bit_depth = 16;
+#endif
 	
 	preferences->screen_mode.draw_every_other_line= false;
 
@@ -4193,7 +4201,9 @@ static void default_graphics_preferences(graphics_preferences_data *preferences)
 	preferences->software_alpha_blending = _sw_alpha_off;
 #endif
 	preferences->software_sdl_driver = _sw_driver_default;
-#ifdef __vita__
+#if defined(__vita__) && defined(HAVE_OPENGL)
+	preferences->fps_target = 60;
+#elif defined(__vita__)
 	preferences->fps_target = 30;
 #else
 	preferences->fps_target = 0;
@@ -4695,6 +4705,16 @@ void parse_graphics_preferences(InfoTree root, std::string version)
 			graphics_preferences->screen_mode.fov = 80;
 			graphics_preferences->software_alpha_blending = _sw_alpha_nice;
 		}
+#ifdef HAVE_OPENGL
+		if (vita_defaults < 3) {
+			graphics_preferences->screen_mode.acceleration = _opengl_acceleration;
+			graphics_preferences->screen_mode.bit_depth = 32;
+			graphics_preferences->screen_mode.width = 960;
+			graphics_preferences->screen_mode.height = 544;
+			graphics_preferences->screen_mode.high_resolution = true;
+			graphics_preferences->fps_target = 60;
+		}
+#endif
 	}
 #endif
 	root.read_attr("anisotropy_level", graphics_preferences->OGL_Configure.AnisotropyLevel);

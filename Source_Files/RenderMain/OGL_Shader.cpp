@@ -19,6 +19,7 @@
  
  Implements OpenGL vertex/fragment shader class
  */
+#include <ctype.h>
 #include <algorithm>
 #include <iostream>
 
@@ -181,16 +182,168 @@ void parseFile(FileSpecifier& fileSpec, std::string& s) {
 }
 
 
-GLhandleARB parseShader(const GLcharARB* str, GLenum shaderType) {
+#ifdef __vita__
+vgl_shim_state_t vgl_shim_state = VGL_SHIM_STATE_INIT;
+#endif
+
+#ifdef __vita__
+static void vita_replace(std::string &s, const char *from, const char *to)
+{
+	size_t from_len = strlen(from), to_len = strlen(to);
+	for (size_t p = s.find(from); p != std::string::npos; p = s.find(from, p + to_len))
+		s.replace(p, from_len, to);
+}
+
+static void vita_replace_word(std::string &s, const char *from, const char *to)
+{
+	size_t from_len = strlen(from), to_len = strlen(to);
+	for (size_t p = s.find(from); p != std::string::npos; ) {
+		char c = p ? s[p - 1] : ' ';
+		if (isalnum((unsigned char)c) || c == '_') { p = s.find(from, p + from_len); continue; }
+		s.replace(p, from_len, to);
+		p = s.find(from, p + to_len);
+	}
+}
+
+static bool vita_alpha_variant = false;
+static bool vita_clip_ok = false;
+
+static int vita_cfg(const char *key, int def)
+{
+	static char buf[512];
+	static bool loaded = false;
+	if (!loaded) {
+		loaded = true;
+		buf[0] = 0;
+		FILE *f = fopen("ux0:/data/AlephOne/vita_gl.txt", "r");
+		if (f) { size_t n = fread(buf, 1, sizeof(buf) - 1, f); buf[n] = 0; fclose(f); }
+	}
+	const char *p = strstr(buf, key);
+	if (!p || p[strlen(key)] != '=') return def;
+	return atoi(p + strlen(key) + 1);
+}
+
+int vita_gl_cfg(const char *key, int def) { return vita_cfg(key, def); }
+
+static std::string vita_rewrite_shader(const char *str, GLenum type)
+{
+	std::string s(str);
+	static bool vita_compiler_set = false;
+	if (!vita_compiler_set) {
+		vita_compiler_set = true;
+		if (vita_cfg("fastprecision", 0))
+			vglSetupRuntimeShaderCompiler(SHARK_OPT_UNSAFE, GL_TRUE, GL_TRUE, GL_TRUE);
+		FILE *f = fopen("ux0:/data/AlephOne/shader_log.txt", "a");
+		if (f) { fprintf(f, "### settings: fastprecision=%d nowobble=%d simplewall=%d nosky=%d nohud=%d\n", vita_cfg("fastprecision", 0), vita_cfg("nowobble", 0), vita_cfg("simplewall", 0), vita_cfg("nosky", 0), vita_cfg("nohud", 0)); fclose(f); }
+	}
+	if (type == GL_FRAGMENT_SHADER && vita_cfg("nowobble", 0)) {
+		vita_replace(s, "texCoords += vec3(normXY.y * -pulsate, normXY.x * pulsate, 0.0);", "");
+		vita_replace(s, "texCoords += vec3(normXY.y * -wobble * texCoords.y, wobble * texCoords.y, 0.0);", "");
+	}
+	vita_replace_word(s, "round(", "vgl_round(");
+	vita_replace(s, "sampler2DRect", "sampler2D");
+	vita_replace(s, "texture2DRect(", "vgl_texRect(");
+	vita_replace(s, "vec2 s = vec2(offsetx, offsety);", "vec2 s = vec2(offsetx, offsety) / vgl_RectSize;");
+	vita_replace(s, "gl_ModelViewProjectionMatrix", "vgl_MVP");
+	vita_replace(s, "gl_ModelViewMatrixInverse", "vgl_MVInv");
+	vita_replace(s, "gl_ModelViewMatrix", "vgl_MV");
+	vita_replace(s, "gl_NormalMatrix", "vgl_NormalMat");
+	vita_replace(s, "gl_TextureMatrix[0]", "vgl_TexMat0");
+	vita_replace(s, "gl_MultiTexCoord0", "vgl_MultiTexCoord0");
+	vita_replace(s, "gl_MultiTexCoord1", "vgl_MultiTexCoord1");
+	vita_replace(s, "gl_Vertex", "vgl_Vertex");
+	vita_replace_word(s, "gl_Normal", "vgl_Normal");
+	vita_replace(s, "gl_TexCoord[0]", "vgl_TexCoord0");
+	vita_replace(s, "gl_Fog.color", "vgl_FogColor");
+	vita_replace(s, "gl_Fog.start", "vgl_FogStart");
+	vita_replace(s, "gl_Fog.end", "vgl_FogEnd");
+	vita_replace(s, "gl_Fog.density", "vgl_FogDensity");
+	if (type == GL_VERTEX_SHADER)
+		vita_replace(s, "gl_Color", "vgl_Color");
+	vita_replace(s, "gl_ClipVertex", "vgl_EyePos");
+
+	struct decl { const char *name; const char *text; bool vertex_only; };
+	static const decl decls[] = {
+		{ "vgl_Vertex", "attribute vec4 vgl_Vertex;\n", true },
+		{ "vgl_EyePos", "varying vec4 vgl_EyePos;\n", true },
+		{ "vgl_MultiTexCoord0", "attribute vec4 vgl_MultiTexCoord0;\n", true },
+		{ "vgl_MultiTexCoord1", "attribute vec4 vgl_MultiTexCoord1;\n", true },
+		{ "vgl_Color", "attribute vec4 vgl_Color;\n", true },
+		{ "vgl_NormalMat", "uniform mat3 vgl_NormalMat;\n", false },
+		{ "vgl_Normal;", "", false },
+		{ "vgl_MVP", "uniform mat4 vgl_MVP;\n", false },
+		{ "vgl_MVInv", "uniform mat4 vgl_MVInv;\n", false },
+		{ "vgl_TexMat0", "uniform mat4 vgl_TexMat0;\n", false },
+		{ "vgl_TexCoord0", "varying vec4 vgl_TexCoord0;\n", false },
+		{ "vgl_FogColor", "uniform vec4 vgl_FogColor;\n", false },
+		{ "vgl_FogStart", "uniform float vgl_FogStart;\n", false },
+		{ "vgl_FogEnd", "uniform float vgl_FogEnd;\n", false },
+		{ "vgl_FogDensity", "uniform float vgl_FogDensity;\n", false },
+		{ "vgl_texRect", "uniform vec2 vgl_RectSize;\nvec4 vgl_texRect(sampler2D t, vec2 c) { return texture2D(t, c); }\n", false },
+	};
+	std::string pre;
+	for (const decl &d : decls) {
+		if (d.vertex_only && type != GL_VERTEX_SHADER) continue;
+		if (s.find(d.name) != std::string::npos) pre += d.text;
+	}
+	{
+		std::string tmp = s;
+		vita_replace(tmp, "vgl_NormalMat", "");
+		if (type == GL_VERTEX_SHADER && tmp.find("vgl_Normal") != std::string::npos)
+			pre += "attribute vec3 vgl_Normal;\n";
+	}
+	{
+		std::string tmp = s;
+		vita_replace(tmp, "vgl_MVP", "");
+		vita_replace(tmp, "vgl_MVInv", "");
+		if (tmp.find("vgl_MV") != std::string::npos)
+			pre += "uniform mat4 vgl_MV;\n";
+	}
+	if (type == GL_FRAGMENT_SHADER) {
+		size_t m = s.find("void main");
+		size_t close = (m == std::string::npos) ? m : s.find(')', m);
+		if (close != std::string::npos) {
+			s.replace(m, close + 1 - m, "void vgl_main(inout vec4 vgl_FragOut)");
+			vita_replace_word(s, "gl_FragColor", "vgl_FragOut");
+			s += "\nuniform float vgl_Gamma;\n";
+			if (vita_alpha_variant) s += "uniform float vgl_AlphaRef;\n";
+			bool clip = vita_alpha_variant && vita_clip_ok;
+			if (clip) s += "varying vec4 vgl_EyePos;\nuniform vec4 vgl_Clip0;\nuniform vec4 vgl_Clip1;\nuniform vec4 vgl_Clip5;\n";
+			s += "void main(void) {\n"
+			     "\tvec4 c = vec4(0.0);\n";
+			if (clip) s += "\tif (dot(vgl_EyePos, vgl_Clip0) < 0.0 || dot(vgl_EyePos, vgl_Clip1) < 0.0 || dot(vgl_EyePos, vgl_Clip5) < 0.0) discard;\n";
+			bool is_wall = s.find("normalize(viewXY)") != std::string::npos;
+			bool is_sky = s.find("relDir") != std::string::npos;
+			if (is_wall && vita_cfg("simplewall", 0))
+				s += "\tc = texture2D(texture0, vgl_TexCoord0.xy) * vertexColor;\n";
+			else if (is_sky && vita_cfg("nosky", 0))
+				s += "\tc = vec4(0.2, 0.2, 0.4, 1.0);\n";
+			else
+				s += "\tvgl_main(c);\n";
+			if (vita_alpha_variant) s += "\tif (c.a <= vgl_AlphaRef) discard;\n";
+			s += "\tif (vgl_Gamma != 1.0) c.rgb = pow(max(c.rgb, vec3(0.0)), vec3(vgl_Gamma));\n"
+			     "\tgl_FragColor = c;\n"
+			     "}\n";
+		}
+	}
+	return pre + s;
+}
+#endif
+
+GLuint parseShader(const GLchar* str, GLenum shaderType) {
 
 	GLint status;
-	GLhandleARB shader = glCreateShaderObjectARB(shaderType);
+	GLuint shader = glCreateShader(shaderType);
 
-	std::vector<const GLcharARB*> source;
+	std::vector<const GLchar*> source;
 
+#ifdef __vita__
+        std::string vita_src = vita_rewrite_shader(str, shaderType);
+#else
         if (DisableClipVertex()) {
             source.push_back("#define DISABLE_CLIP_VERTEX\n");
         }
+#endif
 	if (Wanting_sRGB)
 	{
 		source.push_back("#define GAMMA_CORRECTED_BLENDING\n");
@@ -199,12 +352,30 @@ GLhandleARB parseShader(const GLcharARB* str, GLenum shaderType) {
 	{
 		source.push_back("#define BLOOM_SRGB_FRAMEBUFFER\n");
 	}
+	
+#ifdef __vita__
+	source.push_back(vita_src.c_str());
+#else
 	source.push_back(str);
+#endif
 
-	glShaderSourceARB(shader, source.size(), &source[0], NULL);
 
-	glCompileShaderARB(shader);
-	glGetObjectParameterivARB(shader, GL_OBJECT_COMPILE_STATUS_ARB, &status);
+	glShaderSource(shader, source.size(), &source[0], NULL);
+
+	glCompileShader(shader);
+	glGetShaderiv(shader, GL_COMPILE_STATUS, &status);
+#ifdef __vita__
+	{
+		GLint _len = 0; glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &_len);
+		FILE *_f = (!status || vita_cfg("shaderlog", 0)) ? fopen("ux0:/data/AlephOne/shader_log.txt", "a") : NULL;
+		if (_f) {
+			fprintf(_f, "=== type=0x%x status=%d loglen=%d ===\n", (unsigned)shaderType, (int)status, (int)_len);
+			if (!status) fprintf(_f, "%s\n", str);
+			if (_len > 1) { char *_b = (char*)malloc(_len); glGetShaderInfoLog(shader, _len, NULL, _b); fprintf(_f, "LOG:\n%s\n", _b); free(_b); }
+			fclose(_f);
+		}
+	}
+#endif
 
 	if(status) {
 		return shader;
@@ -220,7 +391,7 @@ GLhandleARB parseShader(const GLcharARB* str, GLenum shaderType) {
             free(infoLog);
         }
         
-		glDeleteObjectARB(shader);
+		glDeleteShader(shader);
 		return 0;
 	}
 }
@@ -277,32 +448,64 @@ void Shader::init() {
 
 	_loaded = true;
 
-	_programObj = glCreateProgramObjectARB();
+#ifdef __vita__
+	vita_clip_ok = _vert.find("gl_ClipVertex") != std::string::npos;
+#endif
+	_programObj = glCreateProgram();
 
 	assert(!_vert.empty());
-	GLhandleARB vertexShader = parseShader(_vert.c_str(), GL_VERTEX_SHADER_ARB);
+	GLuint vertexShader = parseShader(_vert.c_str(), GL_VERTEX_SHADER);
     if(!vertexShader) {
         _vert = defaultVertexPrograms["error"];
-        vertexShader = parseShader(_vert.c_str(), GL_VERTEX_SHADER_ARB);
+        vertexShader = parseShader(_vert.c_str(), GL_VERTEX_SHADER);
     }
 	
-	glAttachObjectARB(_programObj, vertexShader);
-	glDeleteObjectARB(vertexShader);
+	glAttachShader(_programObj, vertexShader);
+	glDeleteShader(vertexShader);
 
 	assert(!_frag.empty());
-	GLhandleARB fragmentShader = parseShader(_frag.c_str(), GL_FRAGMENT_SHADER_ARB);
+	GLuint fragmentShader = parseShader(_frag.c_str(), GL_FRAGMENT_SHADER);
 	if(!fragmentShader) {
         _frag = defaultFragmentPrograms["error"];
-        fragmentShader = parseShader(_frag.c_str(), GL_FRAGMENT_SHADER_ARB);
+        fragmentShader = parseShader(_frag.c_str(), GL_FRAGMENT_SHADER);
     }
     
-	glAttachObjectARB(_programObj, fragmentShader);
-	glDeleteObjectARB(fragmentShader);
+	glAttachShader(_programObj, fragmentShader);
+	glDeleteShader(fragmentShader);
 	
-	glLinkProgramARB(_programObj);
+	
+#ifdef __vita__
+	{
+		static int vita_link_count = 0;
+		FILE *_f = vita_cfg("shaderlog", 0) ? fopen("ux0:/data/AlephOne/shader_log.txt", "a") : NULL;
+		if (_f) {
+			fprintf(_f, "### LINKING program %d\n--- vertex ---\n%s\n--- fragment ---\n%s\n### END\n", vita_link_count++, vita_rewrite_shader(_vert.c_str(), GL_VERTEX_SHADER).c_str(), vita_rewrite_shader(_frag.c_str(), GL_FRAGMENT_SHADER).c_str());
+			fclose(_f);
+		}
+	}
+	glBindAttribLocation(_programObj, 0, "vgl_Vertex");
+	glBindAttribLocation(_programObj, 1, "vgl_MultiTexCoord0");
+	glBindAttribLocation(_programObj, 2, "vgl_MultiTexCoord1");
+	glBindAttribLocation(_programObj, 3, "vgl_Color");
+	glBindAttribLocation(_programObj, 4, "vgl_Normal");
+#endif
+	glLinkProgram(_programObj);
     
     GLint linked;
     glGetProgramiv((GLuint)(size_t)_programObj, GL_LINK_STATUS, &linked);
+#ifdef __vita__
+    {
+        static int vita_prog_count = 0;
+        GLint _len = 0; glGetProgramiv(_programObj, GL_INFO_LOG_LENGTH, &_len);
+        FILE *_f = (!linked || vita_cfg("shaderlog", 0)) ? fopen("ux0:/data/AlephOne/shader_log.txt", "a") : NULL;
+        if (_f) {
+            fprintf(_f, "=== program %d linked=%d loglen=%d ===\n", vita_prog_count++, (int)linked, (int)_len);
+            if (_len > 1) { char *_b = (char*)malloc(_len); glGetProgramInfoLog(_programObj, _len, NULL, _b); fprintf(_f, "LINK LOG:\n%s\n", _b); free(_b); }
+            if (!linked) fprintf(_f, "--- vertex ---\n%s\n--- fragment ---\n%s\n", vita_rewrite_shader(_vert.c_str(), GL_VERTEX_SHADER).c_str(), vita_rewrite_shader(_frag.c_str(), GL_FRAGMENT_SHADER).c_str());
+            fclose(_f);
+        }
+    }
+#endif
     if(!linked)
     {
       GLint infoLen = 0;
@@ -319,14 +522,49 @@ void Shader::init() {
 
 	assert(_programObj);
 
-	glUseProgramObjectARB(_programObj);
+	glUseProgram(_programObj);
 
-	glUniform1iARB(getUniformLocation(U_Texture0), 0);
-	glUniform1iARB(getUniformLocation(U_Texture1), 1);
-	glUniform1iARB(getUniformLocation(U_Texture2), 2);
-	glUniform1iARB(getUniformLocation(U_Texture3), 3);	
+	glUniform1i(getUniformLocation(U_Texture0), 0);
+	glUniform1i(getUniformLocation(U_Texture1), 1);
+	glUniform1i(getUniformLocation(U_Texture2), 2);
+	glUniform1i(getUniformLocation(U_Texture3), 3);	
 
-	glUseProgramObjectARB(0);
+	glUseProgram(0);
+
+#ifdef __vita__
+	std::fill_n(_uniform_locations_alpha, static_cast<int>(NUMBER_OF_UNIFORM_LOCATIONS), -1);
+	_programObjAlpha = 0;
+	if (_frag.find("relDir") == std::string::npos && _frag.find("sampler2DRect") == std::string::npos) {
+		vita_alpha_variant = true;
+		GLuint vs = parseShader(_vert.c_str(), GL_VERTEX_SHADER);
+		GLuint fs = parseShader(_frag.c_str(), GL_FRAGMENT_SHADER);
+		vita_alpha_variant = false;
+		if (vs && fs) {
+			GLuint p = glCreateProgram();
+			glAttachShader(p, vs);
+			glAttachShader(p, fs);
+			glBindAttribLocation(p, 0, "vgl_Vertex");
+			glBindAttribLocation(p, 1, "vgl_MultiTexCoord0");
+			glBindAttribLocation(p, 2, "vgl_MultiTexCoord1");
+			glBindAttribLocation(p, 3, "vgl_Color");
+			glBindAttribLocation(p, 4, "vgl_Normal");
+			glLinkProgram(p);
+			GLint ok = 0;
+			glGetProgramiv(p, GL_LINK_STATUS, &ok);
+			if (ok) _programObjAlpha = p; else glDeleteProgram(p);
+		}
+		if (vs) glDeleteShader(vs);
+		if (fs) glDeleteShader(fs);
+	}
+	if (_programObjAlpha) {
+		glUseProgram(_programObjAlpha);
+		glUniform1i(getUniformLocationAlpha(U_Texture0), 0);
+		glUniform1i(getUniformLocationAlpha(U_Texture1), 1);
+		glUniform1i(getUniformLocationAlpha(U_Texture2), 2);
+		glUniform1i(getUniformLocationAlpha(U_Texture3), 3);
+		glUseProgram(0);
+	}
+#endif
 
 //	assert(glGetError() == GL_NO_ERROR);
 }
@@ -335,13 +573,19 @@ void Shader::setFloat(UniformName name, float f) {
 
 	if (_cached_floats[name] != f) {
 		_cached_floats[name] = f;
-		glUniform1fARB(getUniformLocation(name), f);
+		glUniform1f(getUniformLocation(name), f);
+#ifdef __vita__
+		if (_programObjAlpha) glUniform1f(getUniformLocationAlpha(name), f);
+#endif
 	}
 }
 
 void Shader::setMatrix4(UniformName name, float *f) {
 
-	glUniformMatrix4fvARB(getUniformLocation(name), 1, false, f);
+	glUniformMatrix4fv(getUniformLocation(name), 1, false, f);
+#ifdef __vita__
+	if (_programObjAlpha) glUniformMatrix4fv(getUniformLocationAlpha(name), 1, false, f);
+#endif
 }
 
 Shader::~Shader() {
@@ -350,17 +594,24 @@ Shader::~Shader() {
 
 void Shader::enable() {
 	if(!_loaded) { init(); }
-	glUseProgramObjectARB(_programObj);
+	glUseProgram(_programObj);
+#ifdef __vita__
+	vgl_shim_state.alpha_base = _programObj;
+	vgl_shim_state.alpha_twin = _programObjAlpha;
+#endif
 }
 
 void Shader::disable() {
-	glUseProgramObjectARB(0);
+	glUseProgram(0);
 }
 
 void Shader::unload() {
 	if(_programObj) {
-		glDeleteObjectARB(_programObj);
+		glDeleteProgram(_programObj);
 		_programObj = 0;
+#ifdef __vita__
+		if (_programObjAlpha) { glDeleteProgram(_programObjAlpha); _programObjAlpha = 0; }
+#endif
 		_loaded = false;
 	}
 }
@@ -560,6 +811,55 @@ void initDefaultPrograms() {
     defaultFragmentPrograms["bump_bloom"] =
         #include "Shaders/bump_bloom.frag"
 		;
+
+#ifdef __vita__
+	if (!vita_cfg("origwall", 0)) {
+		defaultVertexPrograms["wall"] = R"(
+uniform float depth;
+uniform float fogMode;
+varying vec4 vertexColor;
+varying float classicDepth;
+varying float fogFactor;
+void main(void) {
+	gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+	gl_Position.z = gl_Position.z + depth*gl_Position.z/65536.0;
+	classicDepth = gl_Position.z / 8192.0;
+	gl_TexCoord[0] = gl_TextureMatrix[0] * gl_MultiTexCoord0;
+	vertexColor = gl_Color;
+	float d = length((gl_ModelViewMatrix * gl_Vertex).xyz);
+	if (fogMode == 0.0) {
+		fogFactor = clamp((gl_Fog.end - d) / (gl_Fog.end - gl_Fog.start), 0.0, 1.0);
+	} else if (fogMode == 1.0) {
+		fogFactor = clamp(exp(-gl_Fog.density * d), 0.0, 1.0);
+	} else if (fogMode == 2.0) {
+		fogFactor = clamp(exp(-gl_Fog.density * gl_Fog.density * d * d), 0.0, 1.0);
+	} else {
+		fogFactor = 1.0;
+	}
+}
+)";
+		defaultFragmentPrograms["wall"] = R"(
+uniform sampler2D texture0;
+uniform float glow;
+uniform float flare;
+uniform float selfLuminosity;
+varying vec4 vertexColor;
+varying float classicDepth;
+varying float fogFactor;
+void main(void) {
+	vec4 color = texture2D(texture0, gl_TexCoord[0].xy);
+	float mlFactor = clamp(selfLuminosity + flare - classicDepth, 0.0, 1.0);
+	vec3 brighter = vertexColor.rgb + (mlFactor * 0.5);
+	vec3 darker = (vertexColor.rgb * 0.5) + mlFactor;
+	vec3 intensity = clamp(mix(darker, brighter, step(mlFactor, vertexColor.r)), glow, 1.0);
+#ifdef GAMMA_CORRECTED_BLENDING
+	intensity = intensity * intensity;
+#endif
+	gl_FragColor = vec4(mix(gl_Fog.color.rgb, color.rgb * intensity, fogFactor), vertexColor.a * color.a);
+}
+)";
+	}
+#endif
 
 	defaultVertexPrograms["landscape_sphere"] =
 		#include "Shaders/landscape_sphere.vert"

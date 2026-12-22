@@ -29,6 +29,46 @@ static SDL_Texture *vita_chooser_texture = nullptr;
 static SDL_Surface *vita_chooser_canvas = nullptr;
 static bool vita_chooser_dirty = true;
 static int vita_chooser_last_sel = -1, vita_chooser_last_scroll = -1;
+static SDL_Texture *vita_chooser_logo = nullptr;
+static void vita_chooser_present()
+{
+	static constexpr Uint32 hold_ms = 150;
+	static constexpr Uint32 fade_ms = 600;
+	static bool loaded = false;
+	static Uint32 start = 0;
+
+	if (!loaded)
+	{
+		loaded = true;
+		SDL_Surface *logo = IMG_Load("app0:/sce_sys/pic0.png");
+		if (logo)
+		{
+			vita_chooser_logo = SDL_CreateTextureFromSurface(vita_chooser_renderer, logo);
+			SDL_FreeSurface(logo);
+		}
+		if (vita_chooser_logo)
+			SDL_SetTextureBlendMode(vita_chooser_logo, SDL_BLENDMODE_BLEND);
+		start = SDL_GetTicks();
+	}
+
+	SDL_RenderCopy(vita_chooser_renderer, vita_chooser_texture, nullptr, nullptr);
+	if (vita_chooser_logo)
+	{
+		Uint32 elapsed = SDL_GetTicks() - start;
+		if (elapsed >= hold_ms + fade_ms)
+		{
+			SDL_DestroyTexture(vita_chooser_logo);
+			vita_chooser_logo = nullptr;
+		}
+		else
+		{
+			Uint32 faded = elapsed > hold_ms ? elapsed - hold_ms : 0;
+			SDL_SetTextureAlphaMod(vita_chooser_logo, static_cast<Uint8>(255 - 255 * faded / fade_ms));
+			SDL_RenderCopy(vita_chooser_renderer, vita_chooser_logo, nullptr, nullptr);
+		}
+	}
+	SDL_RenderPresent(vita_chooser_renderer);
+}
 static SDL_PixelFormat *vita_chooser_format()
 {
 	static SDL_PixelFormat *f = SDL_AllocFormat(SDL_PIXELFORMAT_ABGR8888);
@@ -276,6 +316,7 @@ std::pair<std::string, bool> ScenarioChooser::run()
 #endif
 	}
 #ifdef __vita__
+	if (vita_chooser_logo) { SDL_DestroyTexture(vita_chooser_logo); vita_chooser_logo = nullptr; }
 	if (vita_chooser_texture) { SDL_DestroyTexture(vita_chooser_texture); vita_chooser_texture = nullptr; }
 	if (vita_chooser_renderer) { SDL_DestroyRenderer(vita_chooser_renderer); vita_chooser_renderer = nullptr; }
 	SDL_SetHint(SDL_HINT_RENDER_VSYNC, "0");
@@ -597,8 +638,7 @@ void ScenarioChooser::redraw(SDL_Window* window)
 	if (selection_ != vita_chooser_last_sel || scroll_ != vita_chooser_last_scroll) vita_chooser_dirty = true;
 	if (!vita_chooser_dirty)
 	{
-		SDL_RenderCopy(vita_chooser_renderer, vita_chooser_texture, nullptr, nullptr);
-		SDL_RenderPresent(vita_chooser_renderer);
+		vita_chooser_present();
 		return;
 	}
 	vita_chooser_dirty = false;
@@ -637,8 +677,7 @@ void ScenarioChooser::redraw(SDL_Window* window)
 	
 #ifdef __vita__
 	SDL_UpdateTexture(vita_chooser_texture, nullptr, surface->pixels, surface->pitch);
-	SDL_RenderCopy(vita_chooser_renderer, vita_chooser_texture, nullptr, nullptr);
-	SDL_RenderPresent(vita_chooser_renderer);
+	vita_chooser_present();
 #else
 	SDL_UpdateWindowSurface(window);
 #endif
