@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <psp2/kernel/processmgr.h>
 
-#define VGL_SHIM_PERF 1
+#define VGL_SHIM_PERF 0
 
 #define VGL_ATTR_VERTEX   0
 #define VGL_ATTR_TEX0     1

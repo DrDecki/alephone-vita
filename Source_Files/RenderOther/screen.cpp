@@ -26,8 +26,11 @@ enum { VPROF_WORLD, VPROF_3D, VPROF_HUD, VPROF_SWAP, VPROF_VIS, VPROF_SORT, VPRO
 static SceUInt64 vprof_acc[VPROF_COUNT];
 extern "C" void hg_stats(unsigned *in_use_kb, unsigned *peak_kb);
 void vita_prof_add(int slot, unsigned long long us) { if (slot >= 0 && slot < VPROF_COUNT) vprof_acc[slot] += us; }
+extern int vita_gl_cfg(const char *key, int def);
 static void vita_prof_frame()
 {
+	static int on = vita_gl_cfg("perf", 0);
+	if (!on) return;
 	static SceUInt64 last = 0, frames = 0, total = 0;
 	SceUInt64 now = sceKernelGetProcessTimeWide();
 	if (last) total += now - last;

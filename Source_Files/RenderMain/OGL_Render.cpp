@@ -518,8 +518,11 @@ void OGL_Rasterizer_Init();
 // Start an OpenGL run (creates a rendering context)
 #ifdef __vita__
 #include <psp2/kernel/processmgr.h>
+extern int vita_gl_cfg(const char *key, int def);
 static void vita_mark(const char *what)
 {
+	static int on = vita_gl_cfg("perf", 0);
+	if (!on) return;
 	static SceUInt64 last = 0;
 	SceUInt64 now = sceKernelGetProcessTimeWide();
 	FILE *f = fopen("ux0:/data/AlephOne/startrun_log.txt", "a");

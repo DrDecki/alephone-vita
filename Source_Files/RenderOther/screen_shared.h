@@ -650,24 +650,6 @@ static void DisplayInputLine(SDL_Surface *s)
   short Y = Y0 - Offset;
   const char *buf = Console::instance()->displayBuffer().c_str();
   DisplayText(X, Y, buf);
-#ifdef __vita__
-  {
-    static Uint32 last = 0;
-    Uint32 now = SDL_GetTicks();
-    if (now - last > 1000) {
-      last = now;
-      FILE *f = fopen("ux0:/data/AlephOne/console_log.txt", "a");
-      if (f) {
-        GLint vp[4] = { 0, 0, 0, 0 };
-        if (OGL_IsActive()) glGetIntegerv(GL_VIEWPORT, vp);
-        fprintf(f, "text=\"%s\" x=%d y=%d surface=%dx%d margins l=%d b=%d ogl=%d map=%d term=%d viewport=%d,%d %dx%d\n",
-          buf, X, Y, s->w, s->h, (int)text_margins.left, (int)text_margins.bottom, (int)OGL_IsActive(),
-          (int)world_view->overhead_map_active, (int)world_view->terminal_mode_active, vp[0], vp[1], vp[2], vp[3]);
-        fclose(f);
-      }
-    }
-  }
-#endif
   DisplayTextCursor(s, X, Y, buf, Console::instance()->cursor_position());
   }
 }
